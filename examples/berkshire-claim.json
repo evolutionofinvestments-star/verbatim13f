@@ -1,0 +1,29 @@
+{
+  "id": "berkshire-top5",
+  "headline": "Five names hold 71.5% of Berkshire's stock book",
+  "total": 304197000000,
+  "components": [
+    {
+      "name": "Apple",
+      "value": 75900000000
+    },
+    {
+      "name": "American Express",
+      "value": 46100000000
+    },
+    {
+      "name": "Alphabet",
+      "value": 36370000000
+    },
+    {
+      "name": "Coca-Cola",
+      "value": 34430000000
+    },
+    {
+      "name": "Bank of America",
+      "value": 24810000000
+    }
+  ],
+  "claimedPct": 71.5,
+  "source": "Berkshire Hathaway Form 13F-HR, quarter ended 2026-09-30, filed 2026-11-16 (SEC EDGAR)"
+}
