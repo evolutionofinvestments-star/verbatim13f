@@ -1,0 +1,13 @@
+{
+  "id": "claim-02",
+  "headline": "SpaceX is 94.7% of Alphabet's reported investment book",
+  "total": 88400000000,
+  "components": [
+    {
+      "name": "SpaceX",
+      "value": 83700000000
+    }
+  ],
+  "claimedPct": 94.7,
+  "source": "Alphabet Inc. Form 13F-HR, quarter ended 2026-09-30 (SEC EDGAR)"
+}
