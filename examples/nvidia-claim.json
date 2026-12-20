@@ -1,0 +1,17 @@
+{
+  "id": "claim-01",
+  "headline": "80.8% of Nvidia's reported book sits in two names",
+  "total": 48300000000,
+  "components": [
+    {
+      "name": "SpaceX",
+      "value": 19680000000
+    },
+    {
+      "name": "Intel",
+      "value": 19370000000
+    }
+  ],
+  "claimedPct": 80.8,
+  "source": "NVIDIA Form 13F-HR, quarter ended 2026-09-30 (SEC EDGAR)"
+}
