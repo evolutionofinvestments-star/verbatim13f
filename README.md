@@ -1,0 +1,58 @@
+# Verbatim13F
+
+**Recompute financial claims from SEC filings — with a reproducible audit trail.**
+
+## The problem
+Finance creators and newsletters publish viral percentage claims ("80.8% of Nvidia's book sits in two names") derived from SEC Form 13F filings. Readers cannot check them without manually downloading filings, aggregating split subsidiary rows, and redoing the arithmetic. Creators make silent errors: wrong denominators, pre-2023 values reported in thousands, duplicate share classes, stale quarters. Existing tools either show raw filings (EDGAR), show holdings dashboards (no claim checking), or are closed data terminals. None answer: *is this specific published number correct, and can I reproduce it?*
+
+Who suffers: readers acting on wrong numbers, honest creators whose credibility dies on one arithmetic slip, and researchers who need provenance.
+
+## What Verbatim13F does
+1. **Parses** SEC 13F information tables (namespace-agnostic, dollars or legacy thousands).
+2. **Aggregates** split rows by CUSIP (subsidiaries, managers) before computing shares — the step manual checks miss.
+3. **Verifies** a claim spec (components, total, claimed %) and returns pass/warn/fail with the exact delta in percentage points.
+4. **Measures concentration**: top-1/5/10 share, Herfindahl index, effective positions.
+5. **Diffs quarters** (`diff`): new/exited/increased/decreased positions, exact decomposition of each value change into trading (Δshares × prev price) vs price effect, portfolio turnover, and a possible-split flag so a 10:1 split is never reported as "bought 10x".
+6. **Stamps provenance**: SHA-256 of the source document, method, timestamp — so a verdict can be re-run and audited later.
+
+Zero dependencies. Node ≥ 18.
+
+## Quick start
+```bash
+npm test
+node src/cli.mjs verify examples/nvidia-claim.json
+node src/cli.mjs verify examples/berkshire-claim.json
+node src/cli.mjs concentration examples/sample-13f.xml --value-unit thousands
+node src/cli.mjs diff examples/sample-13f-prev.xml examples/sample-13f.xml
+npm run serve   # POST /verify, POST /concentration, POST /diff, GET /health
+```
+
+Example verdict (real filing numbers, Q3 2026):
+```json
+{ "headline": "80.8% of Nvidia's reported book sits in two names",
+  "verdict": "pass", "claimedPct": 80.8, "computedPct": 80.8489, "deltaPctPoints": 0.0489 }
+```
+
+## Claim spec
+```json
+{ "id": "claim-01", "headline": "...", "total": 48300000000,
+  "components": [{"name": "SpaceX", "value": 19680000000}, {"name": "Intel", "value": 19370000000}],
+  "claimedPct": 80.8, "tolerancePctPoints": 0.15,
+  "source": "NVIDIA Form 13F-HR, quarter ended 2026-09-30 (SEC EDGAR)" }
+```
+
+## Architecture
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Core is pure functions (`src/core.mjs`); CLI and HTTP server are thin adapters, so the engine can embed in a publishing pipeline (it was built for a daily verification step).
+
+## Limitations (honest)
+- 13F covers long US equity positions only; it excludes most private stakes, shorts, and non-US holdings. A verified claim is verified *against the filing*, not against economic reality.
+- Claim specs are authored, not extracted from prose yet.
+- Example totals are as reported in the cited filings; re-verify against EDGAR before publishing.
+
+## Roadmap
+- EDGAR fetch by CIK/accession with filing-date pinning
+- Claim extraction from captions/articles
+- Amendment (13F-HR/A) handling
+- Signed verdict badges for posts
+
+Educational tooling, not financial advice. MIT licence.
