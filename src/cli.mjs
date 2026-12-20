@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 import { readFile } from 'node:fs/promises';
 import { parse13F, aggregate, concentration, verifyClaim, diff13F, sha256 } from './core.mjs';
-const usage = 'Usage: verbatim13f verify <claim.json> | concentration <13f.xml> [--value-unit dollars|thousands] | diff <prev.xml> <curr.xml> [--prev-value-unit U] [--curr-value-unit U]';
+import { fetch13F } from './edgar.mjs';
+const usage = 'Usage: verbatim13f verify <claim.json> | concentration <13f.xml> [--value-unit dollars|thousands] | diff <prev.xml> <curr.xml> [--prev-value-unit U] [--curr-value-unit U] | fetch <cik> [--as-of YYYY-MM-DD] [--period YYYY-MM-DD]  (needs VERBATIM13F_UA="Name contact@email")';
 let [cmd, file, ...rest] = process.argv.slice(2);
 try {
-  if ((cmd !== 'verify' && cmd !== 'concentration' && cmd !== 'diff') || !file) { console.error(usage); process.exit(64); }
-  let valueUnit = 'dollars', prevValueUnit = 'dollars', currValueUnit = 'dollars', file2 = null;
+  if ((cmd !== 'verify' && cmd !== 'concentration' && cmd !== 'diff' && cmd !== 'fetch') || !file) { console.error(usage); process.exit(64); }
+  let valueUnit = 'dollars', prevValueUnit = 'dollars', currValueUnit = 'dollars', file2 = null, asOf, period;
   if (cmd === 'diff') { file2 = rest.shift(); if (!file2) { console.error(usage); process.exit(64); } }
   for (let i = 0; i < rest.length; i++) {
     if (rest[i] === '--value-unit') {
@@ -13,7 +14,14 @@ try {
       valueUnit = rest[++i];
     } else if (rest[i] === '--prev-value-unit' && cmd === 'diff' && rest[i + 1]) { prevValueUnit = rest[++i];
     } else if (rest[i] === '--curr-value-unit' && cmd === 'diff' && rest[i + 1]) { currValueUnit = rest[++i];
+    } else if (rest[i] === '--as-of' && cmd === 'fetch' && rest[i + 1]) { asOf = rest[++i];
+    } else if (rest[i] === '--period' && cmd === 'fetch' && rest[i + 1]) { period = rest[++i];
     } else { console.error(`unknown argument: ${rest[i]}\n${usage}`); process.exit(64); }
+  }
+  if (cmd === 'fetch') {
+    const r = await fetch13F(file, { asOf, period, userAgent: process.env.VERBATIM13F_UA });
+    console.log(JSON.stringify(r, null, 2));
+    process.exit(0);
   }
   const raw = await readFile(file, 'utf8');
   if (cmd === 'verify') {

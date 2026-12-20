@@ -10,7 +10,11 @@ claim.json / 13F XML
         ├─ parse13F()      namespace-agnostic XML, unit handling
         ├─ aggregate()     CUSIP-level roll-up of split rows
         ├─ concentration() top-N, HHI, effective positions
-        └─ verifyClaim()   delta vs tolerance, provenance hash
+        ├─ verifyClaim()   delta vs tolerance, provenance hash
+        └─ diff13F()       QoQ trading vs price decomposition
+ src/edgar.mjs  EDGAR retrieval (injected fetch): CIK → submissions →
+                as-of pinning + amendment supersession → index →
+                information table; unit keyed on filing date
 ```
 
 Design decisions:
