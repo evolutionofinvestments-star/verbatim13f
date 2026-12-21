@@ -1,4 +1,4 @@
-import { parse13F, aggregate, concentration, sha256 } from './core.mjs';
+import { parse13F, aggregate, concentration, diff13F, sha256 } from './core.mjs';
 
 /** SEC EDGAR retrieval for Form 13F, with filing-date pinning.
  *
@@ -78,6 +78,39 @@ export function select13F(filings, { asOf, period, includeAmendments = true } = 
       .map(f => ({ form: f.form, accessionNumber: f.accessionNumber, filingDate: f.filingDate })) };
 }
 
+/** Select the two filings a period-over-period diff compares.
+ *
+ * Both sides are pinned to the SAME `asOf`: within each period the
+ * latest filing public on/before that date wins, so an amendment to
+ * the earlier period filed after the later period still supersedes.
+ * The diff is therefore "as known on asOf", not "as first reported" —
+ * pin asOf to the later filing date to reproduce a historical claim.
+ * Defaults: `toPeriod` is the latest period public on/before asOf and
+ * `fromPeriod` the latest distinct period before it. Explicit periods
+ * must be chronological; a same-period or reversed pair is a caller
+ * error, never silently swapped, because swapping would invert every
+ * new/exited and increased/decreased label in the diff. */
+export function select13FPair(filings, { asOf, fromPeriod, toPeriod } = {}) {
+  checkDate(asOf, 'asOf'); checkDate(fromPeriod, 'fromPeriod'); checkDate(toPeriod, 'toPeriod');
+  if (fromPeriod && toPeriod && fromPeriod >= toPeriod)
+    throw new RangeError(`fromPeriod (${fromPeriod}) must be before toPeriod (${toPeriod})`);
+  const curr = select13F(filings, { asOf, period: toPeriod });
+  if (!DATE.test(curr.reportDate ?? ''))
+    throw new Error('latest 13F filing has no report period; cannot diff');
+  let prev;
+  if (fromPeriod) {
+    prev = select13F(filings, { asOf, period: fromPeriod });
+  } else {
+    const earlier = filings.filter(f => DATE.test(f.reportDate ?? '') && f.reportDate < curr.reportDate);
+    if (!earlier.length)
+      throw new Error(`no earlier 13F period before ${curr.reportDate}${asOf ? ` public on/before ${asOf}` : ''} to diff against`);
+    prev = select13F(earlier, { asOf });
+  }
+  if (!DATE.test(prev.reportDate ?? '') || prev.reportDate >= curr.reportDate)
+    throw new RangeError(`fromPeriod (${prev.reportDate}) must be before toPeriod (${curr.reportDate})`);
+  return { prev, curr };
+}
+
 const accessionPath = (cik, accession) =>
   `https://www.sec.gov/Archives/edgar/data/${Number(cik)}/${String(accession).replace(/-/g, '')}`;
 
@@ -101,33 +134,84 @@ async function get(fetchImpl, url, userAgent, kind) {
   return kind === 'json' ? res.json() : res.text();
 }
 
-/** Fetch + parse the authoritative 13F for a CIK as of a date.
- * Returns holdings, concentration and full provenance (accession,
- * filing/report dates, amendment state, source URLs, SHA-256 of the
- * exact XML bytes) so a verdict can be re-run against the same filing. */
-export async function fetch13F(cik, { asOf, period, userAgent, fetchImpl = globalThis.fetch } = {}) {
+const checkFetchArgs = (cik, userAgent, fetchImpl) => {
   const padded = normaliseCik(cik);
   if (!userAgent || !String(userAgent).trim())
     throw new TypeError('userAgent required: SEC fair access needs a descriptive agent with contact (set VERBATIM13F_UA)');
   if (typeof fetchImpl !== 'function') throw new TypeError('fetchImpl must be a function');
-  const submissionsUrl = `https://data.sec.gov/submissions/CIK${padded}.json`;
-  const submissions = await get(fetchImpl, submissionsUrl, userAgent, 'json');
-  const filing = select13F(filingsFromSubmissions(submissions), { asOf, period });
+  return padded;
+};
+
+/** Fetch + parse one selected filing's information table. The value
+ * unit is keyed on THIS filing's date, independently per filing. */
+async function fetchFilingTable(padded, filing, userAgent, fetchImpl) {
   const base = accessionPath(padded, filing.accessionNumber);
   const index = await get(fetchImpl, `${base}/index.json`, userAgent, 'json');
   const doc = pickInformationTable(index, filing.primaryDocument);
   const xmlUrl = `${base}/${doc}`;
   const xml = await get(fetchImpl, xmlUrl, userAgent, 'xml');
   const valueUnit = valueUnitForFilingDate(filing.filingDate);
-  const holdings = aggregate(parse13F(xml, { valueUnit }));
+  return { rows: parse13F(xml, { valueUnit }), valueUnit,
+    provenance: { indexUrl: `${base}/index.json`, informationTableUrl: xmlUrl,
+      informationTableSha256: sha256(xml) } };
+}
+
+const filingSummary = (filing, valueUnit) => ({
+  form: filing.form, isAmendment: filing.isAmendment, superseded: filing.superseded,
+  accessionNumber: filing.accessionNumber, filingDate: filing.filingDate,
+  reportDate: filing.reportDate, valueUnit,
+});
+
+/** Fetch + parse the authoritative 13F for a CIK as of a date.
+ * Returns holdings, concentration and full provenance (accession,
+ * filing/report dates, amendment state, source URLs, SHA-256 of the
+ * exact XML bytes) so a verdict can be re-run against the same filing. */
+export async function fetch13F(cik, { asOf, period, userAgent, fetchImpl = globalThis.fetch } = {}) {
+  const padded = checkFetchArgs(cik, userAgent, fetchImpl);
+  const submissionsUrl = `https://data.sec.gov/submissions/CIK${padded}.json`;
+  const submissions = await get(fetchImpl, submissionsUrl, userAgent, 'json');
+  const filing = select13F(filingsFromSubmissions(submissions), { asOf, period });
+  const table = await fetchFilingTable(padded, filing, userAgent, fetchImpl);
   return {
     cik: padded, manager: submissions.name ?? null,
-    form: filing.form, isAmendment: filing.isAmendment, superseded: filing.superseded,
-    accessionNumber: filing.accessionNumber, filingDate: filing.filingDate,
-    reportDate: filing.reportDate, valueUnit,
-    concentration: concentration(holdings),
-    provenance: { submissionsUrl, indexUrl: `${base}/index.json`, informationTableUrl: xmlUrl,
-      informationTableSha256: sha256(xml), pinnedAsOf: asOf ?? null,
+    ...filingSummary(filing, table.valueUnit),
+    concentration: concentration(aggregate(table.rows)),
+    provenance: { submissionsUrl, ...table.provenance, pinnedAsOf: asOf ?? null,
       method: 'latest report period public on/before asOf; latest filing within period (amendment supersedes); unit by filing date (dollars from 2023-01-03)' },
+  };
+}
+
+/** Fetch two periods for one CIK from EDGAR and diff them.
+ *
+ * One submissions fetch selects both filings (select13FPair), then the
+ * two information tables are fetched sequentially — SEC fair access
+ * asks for modest request rates, and a diff is two documents, so there
+ * is nothing to gain from a parallel burst. Each side's value unit is
+ * keyed on its own filing date, so a diff crossing 2023-01-03 (prev in
+ * thousands, curr in dollars) is scaled correctly on both sides; a
+ * single shared unit would misstate one side by 1000x. A non-adjacent
+ * period gap is flagged in `warnings` rather than presented as a
+ * quarter-over-quarter move. */
+export async function fetch13FDiff(cik, { asOf, fromPeriod, toPeriod, userAgent, fetchImpl = globalThis.fetch } = {}) {
+  const padded = checkFetchArgs(cik, userAgent, fetchImpl);
+  const submissionsUrl = `https://data.sec.gov/submissions/CIK${padded}.json`;
+  const submissions = await get(fetchImpl, submissionsUrl, userAgent, 'json');
+  const { prev, curr } = select13FPair(filingsFromSubmissions(submissions), { asOf, fromPeriod, toPeriod });
+  const prevTable = await fetchFilingTable(padded, prev, userAgent, fetchImpl);
+  const currTable = await fetchFilingTable(padded, curr, userAgent, fetchImpl);
+  const periodGapDays = Math.round(
+    (Date.parse(`${curr.reportDate}T00:00:00Z`) - Date.parse(`${prev.reportDate}T00:00:00Z`)) / 86_400_000);
+  const warnings = [];
+  if (periodGapDays > 100 || periodGapDays < 60)
+    warnings.push(`periods are ${periodGapDays} days apart, not adjacent quarters; do not present this as a quarter-over-quarter change`);
+  return {
+    cik: padded, manager: submissions.name ?? null,
+    prev: filingSummary(prev, prevTable.valueUnit),
+    curr: filingSummary(curr, currTable.valueUnit),
+    periodGapDays, warnings,
+    diff: diff13F(prevTable.rows, currTable.rows),
+    provenance: { submissionsUrl, pinnedAsOf: asOf ?? null,
+      prev: prevTable.provenance, curr: currTable.provenance,
+      method: 'both periods pinned to the same asOf; latest filing within each period (amendment supersedes); value unit keyed independently on each filing date (dollars from 2023-01-03); diff is as known on asOf, not as first reported' },
   };
 }

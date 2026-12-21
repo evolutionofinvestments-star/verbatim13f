@@ -14,7 +14,10 @@ claim.json / 13F XML
         └─ diff13F()       QoQ trading vs price decomposition
  src/edgar.mjs  EDGAR retrieval (injected fetch): CIK → submissions →
                 as-of pinning + amendment supersession → index →
-                information table; unit keyed on filing date
+                information table; unit keyed on filing date.
+                select13FPair()/fetch13FDiff(): two periods pinned to
+                the same as-of, units keyed independently per filing,
+                non-adjacent gaps flagged, one submissions fetch
 ```
 
 Design decisions:

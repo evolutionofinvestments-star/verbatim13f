@@ -1,5 +1,5 @@
 import { test } from 'node:test'; import assert from 'node:assert/strict';
-import { normaliseCik, valueUnitForFilingDate, filingsFromSubmissions, select13F, pickInformationTable, fetch13F } from '../src/edgar.mjs';
+import { normaliseCik, valueUnitForFilingDate, filingsFromSubmissions, select13F, select13FPair, pickInformationTable, fetch13F, fetch13FDiff } from '../src/edgar.mjs';
 
 const subs = (rows) => ({ name: 'EXAMPLE CAPITAL', filings: { recent: {
   form: rows.map(r => r[0]), accessionNumber: rows.map(r => r[1]),
@@ -66,4 +66,67 @@ test('fetch13F end-to-end with injected fetch (offline)', async () => {
   await assert.rejects(() => fetch13F(1067983, { fetchImpl }), /userAgent required/);
   const notFound = async () => ({ ok: false, status: 404 });
   await assert.rejects(() => fetch13F(1067983, { userAgent: 'x y@z', fetchImpl: notFound }), /EDGAR 404/);
+});
+
+test('select13FPair defaults to latest two periods, pins both to asOf, rejects bad pairs', () => {
+  const filings = filingsFromSubmissions(subs([
+    ['13F-HR', '0001-22-000001', '2022-11-14', '2022-09-30'],
+    ['13F-HR', '0001-23-000002', '2023-02-14', '2022-12-31'],
+    // Amendment to the EARLIER period, filed after the later period:
+    ['13F-HR/A', '0001-23-000003', '2023-03-01', '2022-09-30'],
+    ['13F-NT', '0001-23-000004', '2023-05-15', '2023-03-31'],
+    ['13F-HR', '0001-23-000005', '2023-05-15', '2023-03-31'],
+  ]));
+  const latest = select13FPair(filings);
+  assert.equal(latest.curr.reportDate, '2023-03-31');
+  assert.equal(latest.prev.reportDate, '2022-12-31');
+  // As known on 2023-02-20 the amendment is not public yet: original wins.
+  const pinned = select13FPair(filings, { asOf: '2023-02-20', fromPeriod: '2022-09-30', toPeriod: '2022-12-31' });
+  assert.equal(pinned.prev.accessionNumber, '0001-22-000001'); assert.equal(pinned.prev.isAmendment, false);
+  // As known later, the same pair resolves to the amendment (as-known, not as-first-reported).
+  const restated = select13FPair(filings, { asOf: '2023-03-02', fromPeriod: '2022-09-30', toPeriod: '2022-12-31' });
+  assert.equal(restated.prev.accessionNumber, '0001-23-000003'); assert.equal(restated.prev.isAmendment, true);
+  assert.equal(restated.prev.superseded[0].accessionNumber, '0001-22-000001');
+  assert.throws(() => select13FPair(filings, { fromPeriod: '2022-12-31', toPeriod: '2022-12-31' }), /must be before/);
+  assert.throws(() => select13FPair(filings, { fromPeriod: '2023-03-31', toPeriod: '2022-12-31' }), /must be before/);
+  assert.throws(() => select13FPair(filings, { toPeriod: '2022-09-30' }), /no earlier 13F period/);
+  assert.throws(() => select13FPair(filings, { fromPeriod: '2023-03-31' }), /must be before/);
+});
+
+test('fetch13FDiff crosses the thousands/dollars boundary with one submissions fetch', async () => {
+  const row = (issuer, cusip, value, shares) =>
+    `<infoTable><nameOfIssuer>${issuer}</nameOfIssuer><cusip>${cusip}</cusip><value>${value}</value><shrsOrPrnAmt><sshPrnamt>${shares}</sshPrnamt></shrsOrPrnAmt></infoTable>`;
+  // Prev filed 2022 (thousands): Apple 60,000k=$60m, Coke 40,000k=$40m.
+  const prevXml = `<informationTable>${row('APPLE INC', '037833100', 60000, 1000)}${row('COCA COLA CO', '191216100', 40000, 500)}</informationTable>`;
+  // Curr filed 2023 (dollars): Apple $66m/1100 sh, Coke exited, Chevron new $10m.
+  const currXml = `<informationTable>${row('APPLE INC', '037833100', 66000000, 1100)}${row('CHEVRON CORP', '166764100', 10000000, 100)}</informationTable>`;
+  let submissionsFetches = 0;
+  const fetchImpl = async (url) => {
+    let body;
+    if (url.includes('submissions')) {
+      submissionsFetches++;
+      body = subs([
+        ['13F-HR', '0001067983-22-000001', '2022-11-14', '2022-09-30'],
+        ['13F-HR', '0001067983-23-000002', '2023-02-14', '2022-12-31'],
+      ]);
+    } else if (url.endsWith('index.json')) {
+      body = { directory: { item: [{ name: 'primary_doc.xml', size: '1' }, { name: 'infotable.xml', size: '2' }] } };
+    } else {
+      body = url.includes('000106798322000001') ? prevXml : currXml;
+    }
+    return { ok: true, status: 200, json: async () => body, text: async () => body };
+  };
+  const r = await fetch13FDiff(1067983, { userAgent: 'Verbatim13F test contact@example.com', fetchImpl });
+  assert.equal(submissionsFetches, 1);
+  assert.equal(r.prev.valueUnit, 'thousands'); assert.equal(r.curr.valueUnit, 'dollars');
+  assert.equal(r.diff.prevTotal, 100_000_000); assert.equal(r.diff.currTotal, 76_000_000);
+  assert.deepEqual(
+    [r.diff.counts.new, r.diff.counts.exited, r.diff.counts.increased], [1, 1, 1]);
+  const apple = r.diff.positions.find(x => x.issuer === 'APPLE INC');
+  // Δvalue $6m = 100 sh x $60k prev price + 1100 x $0 price move.
+  assert.equal(apple.quantityEffect, 6_000_000); assert.equal(apple.priceEffect, 0);
+  assert.equal(r.periodGapDays, 92); assert.deepEqual(r.warnings, []);
+  assert.match(r.provenance.prev.informationTableSha256, /^[0-9a-f]{64}$/);
+  assert.notEqual(r.provenance.prev.informationTableSha256, r.provenance.curr.informationTableSha256);
+  await assert.rejects(() => fetch13FDiff(1067983, { fetchImpl }), /userAgent required/);
 });

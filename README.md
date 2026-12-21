@@ -14,7 +14,8 @@ Who suffers: readers acting on wrong numbers, honest creators whose credibility 
 4. **Measures concentration**: top-1/5/10 share, Herfindahl index, effective positions.
 5. **Diffs quarters** (`diff`): new/exited/increased/decreased positions, exact decomposition of each value change into trading (Δshares × prev price) vs price effect, portfolio turnover, and a possible-split flag so a 10:1 split is never reported as "bought 10x".
 6. **Fetches from EDGAR by CIK** (`fetch`), pinned to a date: the filing authoritative on that date (amendments supersede within a period), with value units keyed on filing date — dollars from 2023-01-03, thousands before, so a late amendment never inflates 1000×.
-7. **Stamps provenance**: SHA-256 of the source document, method, timestamp — so a verdict can be re-run and audited later.
+7. **Diffs two EDGAR periods by CIK** (`fetch-diff`): latest two periods by default, or explicit `--from`/`--to`. Both sides are pinned to the same `--as-of` (an amendment to the earlier period supersedes it — the diff is *as known on* that date, not as first reported), each side's unit is keyed on its own filing date so a 2022→2023 diff scales thousands and dollars correctly, and a non-adjacent period gap is flagged instead of being sold as quarter-over-quarter.
+8. **Stamps provenance**: SHA-256 of the source document, method, timestamp — so a verdict can be re-run and audited later.
 
 Zero dependencies. Node ≥ 18.
 
@@ -26,6 +27,8 @@ node src/cli.mjs verify examples/berkshire-claim.json
 node src/cli.mjs concentration examples/sample-13f.xml --value-unit thousands
 node src/cli.mjs diff examples/sample-13f-prev.xml examples/sample-13f.xml
 VERBATIM13F_UA="Your Name you@example.com" node src/cli.mjs fetch 1067983 --as-of 2024-02-20
+VERBATIM13F_UA="Your Name you@example.com" node src/cli.mjs fetch-diff 1067983            # latest two periods
+VERBATIM13F_UA="Your Name you@example.com" node src/cli.mjs fetch-diff 1067983 --from 2022-09-30 --to 2022-12-31
 npm run serve   # POST /verify, POST /concentration, POST /diff, GET /health
 ```
 
@@ -53,7 +56,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Core is pure functions (`src/c
 
 ## Roadmap
 - Claim extraction from captions/articles
-- Accession-direct fetch and multi-period EDGAR diff
+- Accession-direct fetch
 - Signed verdict badges for posts
 
 Educational tooling, not financial advice. MIT licence.
