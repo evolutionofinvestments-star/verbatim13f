@@ -1,5 +1,6 @@
 import { createServer } from 'node:http';
 import { verifyClaim, parse13F, aggregate, concentration, diff13F } from './core.mjs';
+import { crowd13F } from './crowd.mjs';
 const port = Number(process.env.PORT || 8787);
 const host = process.env.HOST || '127.0.0.1'; // local by default; opt in to exposure
 const MAX_BODY = 5 * 1024 * 1024;
@@ -12,7 +13,7 @@ const server = createServer(async (req, res) => {
     const { pathname } = new URL(req.url, 'http://localhost');
     if (pathname === '/health' && (req.method === 'GET' || req.method === 'HEAD'))
       return send(res, 200, { ok: true, service: 'verbatim13f' });
-    if (req.method !== 'POST' || (pathname !== '/verify' && pathname !== '/concentration' && pathname !== '/diff'))
+    if (req.method !== 'POST' || (pathname !== '/verify' && pathname !== '/concentration' && pathname !== '/diff' && pathname !== '/crowd'))
       return send(res, 404, { error: 'not found' });
     if (!/^application\/json\b/i.test(req.headers['content-type'] || ''))
       return send(res, 415, { error: 'content-type must be application/json' });
@@ -29,6 +30,13 @@ const server = createServer(async (req, res) => {
     if (pathname === '/diff') {
       const { prevXml, currXml, prevValueUnit, currValueUnit } = json ?? {};
       return send(res, 200, diff13F(parse13F(prevXml, { valueUnit: prevValueUnit }), parse13F(currXml, { valueUnit: currValueUnit })));
+    }
+    if (pathname === '/crowd') {
+      const { filings, topN } = json ?? {};
+      if (!Array.isArray(filings)) throw new TypeError('filings array required');
+      return send(res, 200, crowd13F(filings.map(f => ({
+        name: f?.name, rows: parse13F(f?.xml, { valueUnit: f?.valueUnit }),
+      })), topN === undefined ? {} : { topN }));
     }
     const { xml, valueUnit } = json ?? {};
     return send(res, 200, concentration(aggregate(parse13F(xml, { valueUnit }))));

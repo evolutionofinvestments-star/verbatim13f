@@ -1,0 +1,5 @@
+<?xml version="1.0"?><informationTable xmlns="http://www.sec.gov/edgar/document/thirteenf/informationtable">
+<infoTable><nameOfIssuer>APPLE INC</nameOfIssuer><cusip>037833100</cusip><value>50000000</value><shrsOrPrnAmt><sshPrnamt>900</sshPrnamt></shrsOrPrnAmt></infoTable>
+<infoTable><nameOfIssuer>MICROSOFT CORP</nameOfIssuer><cusip>594918104</cusip><value>40000000</value><shrsOrPrnAmt><sshPrnamt>600</sshPrnamt></shrsOrPrnAmt></infoTable>
+<infoTable><nameOfIssuer>NVIDIA CORP</nameOfIssuer><cusip>67066G104</cusip><value>10000000</value><shrsOrPrnAmt><sshPrnamt>100</sshPrnamt></shrsOrPrnAmt></infoTable>
+</informationTable>

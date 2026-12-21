@@ -2,16 +2,21 @@
 import { readFile } from 'node:fs/promises';
 import { parse13F, aggregate, concentration, verifyClaim, diff13F, sha256 } from './core.mjs';
 import { fetch13F, fetch13FDiff } from './edgar.mjs';
-const usage = 'Usage: verbatim13f verify <claim.json> | concentration <13f.xml> [--value-unit dollars|thousands] | diff <prev.xml> <curr.xml> [--prev-value-unit U] [--curr-value-unit U] | fetch <cik> [--as-of YYYY-MM-DD] [--period YYYY-MM-DD] | fetch-diff <cik> [--as-of YYYY-MM-DD] [--from YYYY-MM-DD] [--to YYYY-MM-DD]  (fetch/fetch-diff need VERBATIM13F_UA="Name contact@email")';
+import { crowd13F } from './crowd.mjs';
+import { basename } from 'node:path';
+const usage = 'Usage: verbatim13f verify <claim.json> | concentration <13f.xml> [--value-unit dollars|thousands] | diff <prev.xml> <curr.xml> [--prev-value-unit U] [--curr-value-unit U] | fetch <cik> [--as-of YYYY-MM-DD] [--period YYYY-MM-DD] | fetch-diff <cik> [--as-of YYYY-MM-DD] [--from YYYY-MM-DD] [--to YYYY-MM-DD] | crowd <a.xml> <b.xml> [c.xml ...] [--value-unit dollars|thousands] [--top N]  (fetch/fetch-diff need VERBATIM13F_UA="Name contact@email")';
 let [cmd, file, ...rest] = process.argv.slice(2);
 try {
-  if ((cmd !== 'verify' && cmd !== 'concentration' && cmd !== 'diff' && cmd !== 'fetch' && cmd !== 'fetch-diff') || !file) { console.error(usage); process.exit(64); }
-  let valueUnit = 'dollars', prevValueUnit = 'dollars', currValueUnit = 'dollars', file2 = null, asOf, period, fromPeriod, toPeriod;
+  if ((cmd !== 'verify' && cmd !== 'concentration' && cmd !== 'diff' && cmd !== 'fetch' && cmd !== 'fetch-diff' && cmd !== 'crowd') || !file) { console.error(usage); process.exit(64); }
+  let valueUnit = 'dollars', prevValueUnit = 'dollars', currValueUnit = 'dollars', file2 = null, asOf, period, fromPeriod, toPeriod, topN;
+  const crowdFiles = cmd === 'crowd' ? [file] : [];
   if (cmd === 'diff') { file2 = rest.shift(); if (!file2) { console.error(usage); process.exit(64); } }
   for (let i = 0; i < rest.length; i++) {
-    if (rest[i] === '--value-unit') {
-      if (cmd !== 'concentration' || !rest[i + 1]) { console.error(usage); process.exit(64); }
+    if (cmd === 'crowd' && !rest[i].startsWith('--')) { crowdFiles.push(rest[i]);
+    } else if (rest[i] === '--value-unit') {
+      if ((cmd !== 'concentration' && cmd !== 'crowd') || !rest[i + 1]) { console.error(usage); process.exit(64); }
       valueUnit = rest[++i];
+    } else if (rest[i] === '--top' && cmd === 'crowd' && rest[i + 1]) { topN = Number(rest[++i]);
     } else if (rest[i] === '--prev-value-unit' && cmd === 'diff' && rest[i + 1]) { prevValueUnit = rest[++i];
     } else if (rest[i] === '--curr-value-unit' && cmd === 'diff' && rest[i + 1]) { currValueUnit = rest[++i];
     } else if (rest[i] === '--as-of' && (cmd === 'fetch' || cmd === 'fetch-diff') && rest[i + 1]) { asOf = rest[++i];
@@ -25,6 +30,17 @@ try {
       ? await fetch13F(file, { asOf, period, userAgent: process.env.VERBATIM13F_UA })
       : await fetch13FDiff(file, { asOf, fromPeriod, toPeriod, userAgent: process.env.VERBATIM13F_UA });
     console.log(JSON.stringify(r, null, 2));
+    process.exit(0);
+  }
+  if (cmd === 'crowd') {
+    if (crowdFiles.length < 2) { console.error(usage); process.exit(64); }
+    const filings = [];
+    for (const f of crowdFiles) {
+      const rawF = await readFile(f, 'utf8');
+      filings.push({ name: basename(f).replace(/\.xml$/i, ''), rows: parse13F(rawF, { valueUnit }), sha256: sha256(rawF) });
+    }
+    const r = crowd13F(filings, topN === undefined ? {} : { topN });
+    console.log(JSON.stringify({ ...r, provenance: filings.map(f => ({ name: f.name, sha256: f.sha256 })) }, null, 2));
     process.exit(0);
   }
   const raw = await readFile(file, 'utf8');
