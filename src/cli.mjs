@@ -1,16 +1,18 @@
 #!/usr/bin/env node
 import { readFile } from 'node:fs/promises';
 import { parse13F, aggregate, concentration, verifyClaim, diff13F, sha256 } from './core.mjs';
-import { fetch13F, fetch13FDiff } from './edgar.mjs';
+import { fetch13F, fetch13FDiff, fetch13FByAccession } from './edgar.mjs';
 import { crowd13F } from './crowd.mjs';
 import { basename } from 'node:path';
-const usage = 'Usage: verbatim13f verify <claim.json> | concentration <13f.xml> [--value-unit dollars|thousands] | diff <prev.xml> <curr.xml> [--prev-value-unit U] [--curr-value-unit U] | fetch <cik> [--as-of YYYY-MM-DD] [--period YYYY-MM-DD] | fetch-diff <cik> [--as-of YYYY-MM-DD] [--from YYYY-MM-DD] [--to YYYY-MM-DD] | crowd <a.xml> <b.xml> [c.xml ...] [--value-unit dollars|thousands] [--top N]  (fetch/fetch-diff need VERBATIM13F_UA="Name contact@email")';
+const usage = 'Usage: verbatim13f verify <claim.json> | concentration <13f.xml> [--value-unit dollars|thousands] | diff <prev.xml> <curr.xml> [--prev-value-unit U] [--curr-value-unit U] | fetch <cik> [--as-of YYYY-MM-DD] [--period YYYY-MM-DD] | fetch-diff <cik> [--as-of YYYY-MM-DD] [--from YYYY-MM-DD] [--to YYYY-MM-DD] | fetch-accession <cik> <accession> | crowd <a.xml> <b.xml> [c.xml ...] [--value-unit dollars|thousands] [--top N]  (fetch/fetch-diff/fetch-accession need VERBATIM13F_UA="Name contact@email")';
 let [cmd, file, ...rest] = process.argv.slice(2);
 try {
-  if ((cmd !== 'verify' && cmd !== 'concentration' && cmd !== 'diff' && cmd !== 'fetch' && cmd !== 'fetch-diff' && cmd !== 'crowd') || !file) { console.error(usage); process.exit(64); }
+  if ((cmd !== 'verify' && cmd !== 'concentration' && cmd !== 'diff' && cmd !== 'fetch' && cmd !== 'fetch-diff' && cmd !== 'fetch-accession' && cmd !== 'crowd') || !file) { console.error(usage); process.exit(64); }
   let valueUnit = 'dollars', prevValueUnit = 'dollars', currValueUnit = 'dollars', file2 = null, asOf, period, fromPeriod, toPeriod, topN;
   const crowdFiles = cmd === 'crowd' ? [file] : [];
   if (cmd === 'diff') { file2 = rest.shift(); if (!file2) { console.error(usage); process.exit(64); } }
+  let accession = null;
+  if (cmd === 'fetch-accession') { accession = rest.shift(); if (!accession) { console.error(usage); process.exit(64); } }
   for (let i = 0; i < rest.length; i++) {
     if (cmd === 'crowd' && !rest[i].startsWith('--')) { crowdFiles.push(rest[i]);
     } else if (rest[i] === '--value-unit') {
@@ -25,10 +27,12 @@ try {
     } else if (rest[i] === '--to' && cmd === 'fetch-diff' && rest[i + 1]) { toPeriod = rest[++i];
     } else { console.error(`unknown argument: ${rest[i]}\n${usage}`); process.exit(64); }
   }
-  if (cmd === 'fetch' || cmd === 'fetch-diff') {
+  if (cmd === 'fetch' || cmd === 'fetch-diff' || cmd === 'fetch-accession') {
     const r = cmd === 'fetch'
       ? await fetch13F(file, { asOf, period, userAgent: process.env.VERBATIM13F_UA })
-      : await fetch13FDiff(file, { asOf, fromPeriod, toPeriod, userAgent: process.env.VERBATIM13F_UA });
+      : cmd === 'fetch-accession'
+        ? await fetch13FByAccession(file, accession, { userAgent: process.env.VERBATIM13F_UA })
+        : await fetch13FDiff(file, { asOf, fromPeriod, toPeriod, userAgent: process.env.VERBATIM13F_UA });
     console.log(JSON.stringify(r, null, 2));
     process.exit(0);
   }

@@ -30,6 +30,17 @@ export function normaliseCik(cik) {
 }
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Normalise an accession number to dashed form (10-2-6 digits).
+ * Accepts dashed or bare 18-digit input; anything else fails loud,
+ * because a mistyped accession silently fetching a different filing
+ * is exactly the provenance failure this tool exists to prevent. */
+export function normaliseAccession(accession) {
+  const raw = String(accession ?? '').trim();
+  const m = /^(\d{10})-?(\d{2})-?(\d{6})$/.exec(raw);
+  if (!m) throw new TypeError(`accession number must be 18 digits (dashed 10-2-6 or bare), got ${JSON.stringify(accession)}`);
+  return `${m[1]}-${m[2]}-${m[3]}`;
+}
 const checkDate = (v, name) => {
   if (v !== undefined && !DATE.test(v)) throw new TypeError(`${name} must be YYYY-MM-DD`);
   return v;
@@ -213,5 +224,56 @@ export async function fetch13FDiff(cik, { asOf, fromPeriod, toPeriod, userAgent,
     provenance: { submissionsUrl, pinnedAsOf: asOf ?? null,
       prev: prevTable.provenance, curr: currTable.provenance,
       method: 'both periods pinned to the same asOf; latest filing within each period (amendment supersedes); value unit keyed independently on each filing date (dollars from 2023-01-03); diff is as known on asOf, not as first reported' },
+  };
+}
+
+/** Fetch exactly one filing by accession number — no date pinning,
+ * no amendment supersession.
+ *
+ * `fetch13F` answers "what was authoritative on date D?"; this answers
+ * "what did THIS cited filing say?" A claim that names an accession
+ * must be re-verifiable against that document even after a 13F-HR/A
+ * supersedes it, so selection never substitutes a newer filing.
+ * Honesty cuts both ways: if a later filing for the same period has
+ * superseded this one, that is reported in `supersededBy` rather
+ * than hidden, so an exact-but-stale verdict cannot be passed off
+ * as current. The accession must appear in this CIK's submissions
+ * and be a holdings report (13F-NT has no table; other forms are a
+ * caller error) — never fetch an unverified accession/CIK pairing,
+ * which could attribute one manager's book to another. Value unit
+ * is keyed on this filing's date, as everywhere else. */
+export async function fetch13FByAccession(cik, accession, { userAgent, fetchImpl = globalThis.fetch } = {}) {
+  const padded = checkFetchArgs(cik, userAgent, fetchImpl);
+  const wanted = normaliseAccession(accession);
+  const submissionsUrl = `https://data.sec.gov/submissions/CIK${padded}.json`;
+  const submissions = await get(fetchImpl, submissionsUrl, userAgent, 'json');
+  const filings = filingsFromSubmissions(submissions);
+  const filing = filings.find(f => {
+    try { return f.accessionNumber && normaliseAccession(f.accessionNumber) === wanted; }
+    catch { return false; }
+  });
+  if (!filing) throw new Error(`accession ${wanted} not found in submissions for CIK ${padded}`);
+  if (filing.form !== '13F-HR' && filing.form !== '13F-HR/A')
+    throw new Error(`accession ${wanted} is form ${filing.form}, not a 13F holdings report (13F-HR or 13F-HR/A)`);
+  if (!DATE.test(filing.filingDate ?? ''))
+    throw new Error(`accession ${wanted} has no valid filing date; cannot key value unit`);
+  const later = filings
+    .filter(f => f !== filing && (f.form === '13F-HR' || f.form === '13F-HR/A') &&
+      f.reportDate && f.reportDate === filing.reportDate &&
+      DATE.test(f.filingDate ?? '') && f.filingDate > filing.filingDate)
+    .sort((a, b) => b.filingDate.localeCompare(a.filingDate) ||
+      String(b.accessionNumber).localeCompare(String(a.accessionNumber)));
+  const table = await fetchFilingTable(padded, filing, userAgent, fetchImpl);
+  return {
+    cik: padded, manager: submissions.name ?? null,
+    form: filing.form, isAmendment: filing.form.endsWith('/A'),
+    accessionNumber: wanted, filingDate: filing.filingDate,
+    reportDate: filing.reportDate, valueUnit: table.valueUnit,
+    supersededBy: later.length
+      ? { form: later[0].form, accessionNumber: later[0].accessionNumber, filingDate: later[0].filingDate }
+      : null,
+    concentration: concentration(aggregate(table.rows)),
+    provenance: { submissionsUrl, ...table.provenance, pinnedAsOf: null,
+      method: 'exact accession as cited; no asOf pinning and no amendment substitution; supersededBy reports any later filing for the same period; unit by filing date (dollars from 2023-01-03)' },
   };
 }

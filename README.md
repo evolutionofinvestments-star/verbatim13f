@@ -16,7 +16,8 @@ Who suffers: readers acting on wrong numbers, honest creators whose credibility 
 6. **Fetches from EDGAR by CIK** (`fetch`), pinned to a date: the filing authoritative on that date (amendments supersede within a period), with value units keyed on filing date — dollars from 2023-01-03, thousands before, so a late amendment never inflates 1000×.
 7. **Diffs two EDGAR periods by CIK** (`fetch-diff`): latest two periods by default, or explicit `--from`/`--to`. Both sides are pinned to the same `--as-of` (an amendment to the earlier period supersedes it — the diff is *as known on* that date, not as first reported), each side's unit is keyed on its own filing date so a 2022→2023 diff scales thousands and dollars correctly, and a non-adjacent period gap is flagged instead of being sold as quarter-over-quarter.
 8. **Measures crowding across managers** (`crowd`): holder breadth, median weight depth, pairwise overlap Σ min(wᵢ,wⱼ) + cosine + Jaccard, per-manager crowded/solo exposure and uniqueness, an equal-weight consensus portfolio, and a transparent crowdingIndex whose components are reported so it can be re-weighted or ignored. See [docs/CROWDING.md](docs/CROWDING.md).
-9. **Stamps provenance**: SHA-256 of the source document, method, timestamp — so a verdict can be re-run and audited later.
+9. **Fetches one cited filing exactly** (`fetch-accession`): by accession number, with no date pinning and no amendment substitution, so a claim naming an accession stays re-verifiable after a 13F-HR/A supersedes it. If a later filing for the same period has superseded it, `supersededBy` says so — an exact-but-stale verdict cannot be passed off as current. The accession must belong to that CIK and be a holdings report; a mismatched pairing fails loud instead of attributing one manager's book to another.
+10. **Stamps provenance**: SHA-256 of the source document, method, timestamp — so a verdict can be re-run and audited later.
 
 Zero dependencies. Node ≥ 18.
 
@@ -28,6 +29,7 @@ node src/cli.mjs verify examples/berkshire-claim.json
 node src/cli.mjs concentration examples/sample-13f.xml --value-unit thousands
 node src/cli.mjs diff examples/sample-13f-prev.xml examples/sample-13f.xml
 VERBATIM13F_UA="Your Name you@example.com" node src/cli.mjs fetch 1067983 --as-of 2024-02-20
+VERBATIM13F_UA="Your Name you@example.com" node src/cli.mjs fetch-accession 1067983 0001067983-22-000001
 node src/cli.mjs crowd examples/manager-a.xml examples/manager-b.xml examples/manager-c.xml
 VERBATIM13F_UA="Your Name you@example.com" node src/cli.mjs fetch-diff 1067983            # latest two periods
 VERBATIM13F_UA="Your Name you@example.com" node src/cli.mjs fetch-diff 1067983 --from 2022-09-30 --to 2022-12-31
@@ -58,7 +60,6 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Core is pure functions (`src/c
 
 ## Roadmap
 - Claim extraction from captions/articles
-- Accession-direct fetch
 - Signed verdict badges for posts
 
 Educational tooling, not financial advice. MIT licence.

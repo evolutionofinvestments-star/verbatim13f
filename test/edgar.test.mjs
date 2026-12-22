@@ -1,5 +1,5 @@
 import { test } from 'node:test'; import assert from 'node:assert/strict';
-import { normaliseCik, valueUnitForFilingDate, filingsFromSubmissions, select13F, select13FPair, pickInformationTable, fetch13F, fetch13FDiff } from '../src/edgar.mjs';
+import { normaliseCik, valueUnitForFilingDate, filingsFromSubmissions, select13F, select13FPair, pickInformationTable, fetch13F, fetch13FDiff, normaliseAccession, fetch13FByAccession } from '../src/edgar.mjs';
 
 const subs = (rows) => ({ name: 'EXAMPLE CAPITAL', filings: { recent: {
   form: rows.map(r => r[0]), accessionNumber: rows.map(r => r[1]),
@@ -129,4 +129,52 @@ test('fetch13FDiff crosses the thousands/dollars boundary with one submissions f
   assert.match(r.provenance.prev.informationTableSha256, /^[0-9a-f]{64}$/);
   assert.notEqual(r.provenance.prev.informationTableSha256, r.provenance.curr.informationTableSha256);
   await assert.rejects(() => fetch13FDiff(1067983, { fetchImpl }), /userAgent required/);
+});
+
+test('normaliseAccession accepts dashed/bare, rejects mistyped', () => {
+  assert.equal(normaliseAccession('0001067983-22-000001'), '0001067983-22-000001');
+  assert.equal(normaliseAccession('000106798322000001'), '0001067983-22-000001');
+  assert.throws(() => normaliseAccession('0001067983-22-00001'), /18 digits/);
+  assert.throws(() => normaliseAccession('1067983-22-000001'), /18 digits/);
+  assert.throws(() => normaliseAccession(''), /18 digits/);
+  assert.throws(() => normaliseAccession(null), /18 digits/);
+});
+
+test('fetch13FByAccession fetches the cited filing exactly and flags supersession', async () => {
+  const row = (issuer, cusip, value, shares) =>
+    `<infoTable><nameOfIssuer>${issuer}</nameOfIssuer><cusip>${cusip}</cusip><value>${value}</value><shrsOrPrnAmt><sshPrnamt>${shares}</sshPrnamt></shrsOrPrnAmt></infoTable>`;
+  // Original filed 2022 (thousands); amendment for same period filed 2023.
+  const origXml = `<informationTable>${row('APPLE INC', '037833100', 60000, 1000)}${row('COCA COLA CO', '191216100', 40000, 500)}</informationTable>`;
+  const amendXml = `<informationTable>${row('APPLE INC', '037833100', 99000000, 1000)}</informationTable>`;
+  const fetchImpl = async (url) => {
+    let body;
+    if (url.includes('submissions')) body = subs([
+      ['13F-HR', '0001067983-22-000001', '2022-11-14', '2022-09-30'],
+      ['13F-HR/A', '0001067983-23-000009', '2023-03-01', '2022-09-30'],
+      ['13F-NT', '0001067983-23-000010', '2023-05-15', '2023-03-31'],
+      ['8-K', '0001067983-23-000011', '2023-05-16', null],
+    ]);
+    else if (url.endsWith('index.json')) body = { directory: { item: [{ name: 'primary_doc.xml', size: '1' }, { name: 'infotable.xml', size: '2' }] } };
+    else body = url.includes('000106798322000001') ? origXml : amendXml;
+    return { ok: true, status: 200, json: async () => body, text: async () => body };
+  };
+  const ua = { userAgent: 'Verbatim13F test contact@example.com', fetchImpl };
+  // Bare accession in, original out — amendment NOT substituted, unit
+  // keyed on the original 2022 filing date, supersession disclosed.
+  const r = await fetch13FByAccession(1067983, '000106798322000001', ua);
+  assert.equal(r.accessionNumber, '0001067983-22-000001');
+  assert.equal(r.isAmendment, false); assert.equal(r.valueUnit, 'thousands');
+  assert.equal(r.concentration.total, 100_000_000);
+  assert.equal(r.supersededBy.accessionNumber, '0001067983-23-000009');
+  assert.match(r.provenance.informationTableSha256, /^[0-9a-f]{64}$/);
+  // The amendment itself: dollars (filed 2023), nothing supersedes it.
+  const a = await fetch13FByAccession(1067983, '0001067983-23-000009', ua);
+  assert.equal(a.isAmendment, true); assert.equal(a.valueUnit, 'dollars');
+  assert.equal(a.concentration.total, 99_000_000); assert.equal(a.supersededBy, null);
+  // Wrong manager / notice / non-13F / malformed all fail loud.
+  await assert.rejects(() => fetch13FByAccession(1067983, '0009999999-22-000001', ua), /not found in submissions/);
+  await assert.rejects(() => fetch13FByAccession(1067983, '0001067983-23-000010', ua), /not a 13F holdings report/);
+  await assert.rejects(() => fetch13FByAccession(1067983, '0001067983-23-000011', ua), /not a 13F holdings report/);
+  await assert.rejects(() => fetch13FByAccession(1067983, 'nope', ua), /18 digits/);
+  await assert.rejects(() => fetch13FByAccession(1067983, '0001067983-22-000001', { fetchImpl }), /userAgent required/);
 });
