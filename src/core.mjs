@@ -239,3 +239,73 @@ export function diff13F(prevRows, currRows) {
     method: 'aggregate by CUSIP (put/call separate); Δvalue = Δshares×prevPrice + currShares×Δprice; turnover = ½Σ|Δweight|',
   };
 }
+
+const normIssuer = (s) => s.toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim();
+
+/** Verify a claim directly against a filing's rows: neither the component
+ * values nor the total are taken from the claim author — both are recomputed
+ * from the aggregated holdings, closing the hole where `verifyClaim` can only
+ * check arithmetic on numbers the author supplied. Components select holdings
+ * by `cusip` (preferred) or exact normalised `issuer`; an issuer spanning
+ * several CUSIPs (share classes) is ambiguous and fails loud rather than
+ * silently summing or picking one. A component matches long rows only unless
+ * it names `putCall`, because 13F option values are the underlying's and
+ * folding them into a long claim inflates it; any excluded option value on a
+ * matched CUSIP is disclosed. The denominator is the filing total (all rows,
+ * as reported); `pctOfLongBook` is reported alongside when options exist so
+ * the denominator choice is never hidden. Duplicate selectors and selectors
+ * matching nothing fail loud: a verdict must never double-count or quietly
+ * verify a smaller claim than the one published. */
+export function verifyAgainstFiling(claim, rows, sourceText = '') {
+  if (!claim || !Array.isArray(claim.components) || !claim.components.length)
+    throw new TypeError('claim.components required');
+  const holdings = aggregate(rows);
+  const total = holdings.reduce((s, h) => s + h.value, 0);
+  if (!(total > 0)) throw new Error('filing total must be positive');
+  const putCallTotal = holdings.filter(h => h.putCall).reduce((s, h) => s + h.value, 0);
+  const seen = new Set();
+  const components = claim.components.map((c) => {
+    if (!c || typeof c !== 'object') throw new TypeError('each component must be an object');
+    const cusip = typeof c.cusip === 'string' && c.cusip.trim() ? c.cusip.trim().toUpperCase() : null;
+    if (cusip && !/^[0-9A-Z]{9}$/.test(cusip)) throw new TypeError(`component cusip must be 9 alphanumeric characters, got ${JSON.stringify(c.cusip)}`);
+    const issuer = typeof c.issuer === 'string' && c.issuer.trim() ? c.issuer.trim() : null;
+    if (!cusip && !issuer) throw new TypeError('each component needs a cusip or an issuer to select from the filing');
+    const putCall = typeof c.putCall === 'string' && c.putCall.trim() ? c.putCall.trim() : null;
+    const label = c.name ?? issuer ?? cusip;
+    const matches = holdings.filter(h =>
+      (cusip ? h.cusip === cusip : normIssuer(h.issuer) === normIssuer(issuer)) &&
+      (putCall ? (h.putCall ?? null) === putCall : !h.putCall));
+    if (!matches.length)
+      throw new Error(`component ${label}: no ${putCall ?? 'long'} holding in filing for ${cusip ?? issuer}`);
+    if (!cusip && new Set(matches.map(h => h.cusip ?? h.key)).size > 1)
+      throw new Error(`component ${label}: issuer ${issuer} spans multiple CUSIPs (${matches.map(h => h.cusip).join(', ')}); select by cusip`);
+    const h = matches[0];
+    if (seen.has(h.key)) throw new Error(`component ${label}: selects holding ${h.key} already claimed by another component (double-count)`);
+    seen.add(h.key);
+    const excludedPutCallValue = putCall ? 0 : holdings
+      .filter(x => x.putCall && (cusip ? x.cusip === cusip : normIssuer(x.issuer) === normIssuer(issuer)))
+      .reduce((s, x) => s + x.value, 0);
+    return { name: label, cusip: h.cusip ?? cusip, issuer: h.issuer, ...(putCall ? { putCall } : {}),
+      value: h.value, shares: h.shares, rowsAggregated: h.rows,
+      pctOfFiling: round(h.value / total * 100),
+      ...(excludedPutCallValue ? { excludedPutCallValue } : {}),
+      ...('value' in c ? { authoredValueIgnored: c.value } : {}) };
+  });
+  const componentSum = components.reduce((s, c) => s + c.value, 0);
+  const computedPct = componentSum / total * 100;
+  const claimedPct = num(claim.claimedPct, 'claimedPct');
+  if (claimedPct < 0 || claimedPct > 100) throw new RangeError('claimedPct must be between 0 and 100');
+  const tolerance = claim.tolerancePctPoints === undefined ? 0.15 : num(claim.tolerancePctPoints, 'tolerancePctPoints');
+  if (tolerance < 0 || tolerance > 10) throw new RangeError('tolerancePctPoints must be between 0 and 10');
+  const delta = computedPct - claimedPct;
+  const verdict = Math.abs(delta) <= tolerance ? 'pass' : Math.abs(delta) <= tolerance * 4 ? 'warn' : 'fail';
+  const longTotal = total - putCallTotal;
+  return { id: claim.id ?? null, headline: claim.headline ?? null, verdict,
+    claimedPct, computedPct: round(computedPct), deltaPctPoints: round(delta), tolerancePctPoints: tolerance,
+    componentSum, total, ...(putCallTotal ? { longTotal, putCallTotal,
+      pctOfLongBook: longTotal > 0 ? round(componentSum / longTotal * 100) : null } : {}),
+    components, source: claim.source ?? null,
+    provenance: { sourceSha256: sourceText ? sha256(sourceText) : (claim.sourceSha256 ?? null),
+      verifiedAt: new Date().toISOString(),
+      method: 'components and total recomputed from filing rows (aggregate by CUSIP, put/call separate); authored values ignored' } };
+}

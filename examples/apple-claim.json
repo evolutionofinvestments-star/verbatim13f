@@ -1,0 +1,4 @@
+{ "id": "claim-apple-sample", "headline": "68.8% of the sample book sits in Apple",
+  "components": [{ "name": "Apple", "cusip": "037833100" }],
+  "claimedPct": 68.8, "tolerancePctPoints": 0.15,
+  "source": "examples/sample-13f.xml (illustrative filing)" }
