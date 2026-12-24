@@ -18,7 +18,8 @@ Who suffers: readers acting on wrong numbers, honest creators whose credibility 
 8. **Measures crowding across managers** (`crowd`): holder breadth, median weight depth, pairwise overlap Σ min(wᵢ,wⱼ) + cosine + Jaccard, per-manager crowded/solo exposure and uniqueness, an equal-weight consensus portfolio, and a transparent crowdingIndex whose components are reported so it can be re-weighted or ignored. See [docs/CROWDING.md](docs/CROWDING.md).
 9. **Fetches one cited filing exactly** (`fetch-accession`): by accession number, with no date pinning and no amendment substitution, so a claim naming an accession stays re-verifiable after a 13F-HR/A supersedes it. If a later filing for the same period has superseded it, `supersededBy` says so — an exact-but-stale verdict cannot be passed off as current. The accession must belong to that CIK and be a holdings report; a mismatched pairing fails loud instead of attributing one manager's book to another.
 10. **Verifies against the filing itself** (`verify-filing`): components select holdings by CUSIP (or exact issuer) and both component values and the total are recomputed from the filing — authored numbers in the claim spec are ignored and disclosed, so a verdict cannot be fudged by editing the spec. Share-class ambiguity, missing holdings and duplicate selectors fail loud; put/call value is excluded from a long claim and disclosed, with `pctOfLongBook` reported next to the filing-total percentage.
-11. **Stamps provenance**: SHA-256 of the source document, method, timestamp — so a verdict can be re-run and audited later.
+11. **Issues tamper-evident verdict badges** (`badge` / `check-badge`): a bundle carrying the verdict, a deterministic SVG badge, and a SHA-256 fingerprint over a canonical serialisation of the verdict (sorted keys, finite numbers only, `verifiedAt` excluded so honest re-runs match; the cited filing hash and method are inside it). Editing the computed %, swapping the SVG, or re-pointing the filing hash all fail `check-badge` (exit 2). Tamper-evidence, not a signature: it proves the bundle was not edited after fingerprinting, not who made it.
+12. **Stamps provenance**: SHA-256 of the source document, method, timestamp — so a verdict can be re-run and audited later.
 
 Zero dependencies. Node ≥ 18.
 
@@ -32,6 +33,8 @@ node src/cli.mjs concentration examples/sample-13f.xml --value-unit thousands
 node src/cli.mjs diff examples/sample-13f-prev.xml examples/sample-13f.xml
 VERBATIM13F_UA="Your Name you@example.com" node src/cli.mjs fetch 1067983 --as-of 2024-02-20
 VERBATIM13F_UA="Your Name you@example.com" node src/cli.mjs fetch-accession 1067983 0001067983-22-000001
+node src/cli.mjs badge examples/apple-claim.json examples/sample-13f.xml > badge.json && node src/cli.mjs check-badge badge.json
+node src/cli.mjs badge examples/apple-claim.json examples/sample-13f.xml --format svg > badge.svg
 node src/cli.mjs crowd examples/manager-a.xml examples/manager-b.xml examples/manager-c.xml
 VERBATIM13F_UA="Your Name you@example.com" node src/cli.mjs fetch-diff 1067983            # latest two periods
 VERBATIM13F_UA="Your Name you@example.com" node src/cli.mjs fetch-diff 1067983 --from 2022-09-30 --to 2022-12-31
@@ -62,6 +65,6 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Core is pure functions (`src/c
 
 ## Roadmap
 - Claim extraction from captions/articles
-- Signed verdict badges for posts
+- Key-signed verdict badges (current badges are tamper-evident fingerprints, not signatures)
 
 Educational tooling, not financial advice. MIT licence.
