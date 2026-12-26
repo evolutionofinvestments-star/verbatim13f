@@ -19,7 +19,8 @@ Who suffers: readers acting on wrong numbers, honest creators whose credibility 
 9. **Fetches one cited filing exactly** (`fetch-accession`): by accession number, with no date pinning and no amendment substitution, so a claim naming an accession stays re-verifiable after a 13F-HR/A supersedes it. If a later filing for the same period has superseded it, `supersededBy` says so — an exact-but-stale verdict cannot be passed off as current. The accession must belong to that CIK and be a holdings report; a mismatched pairing fails loud instead of attributing one manager's book to another.
 10. **Verifies against the filing itself** (`verify-filing`): components select holdings by CUSIP (or exact issuer) and both component values and the total are recomputed from the filing — authored numbers in the claim spec are ignored and disclosed, so a verdict cannot be fudged by editing the spec. Share-class ambiguity, missing holdings and duplicate selectors fail loud; put/call value is excluded from a long claim and disclosed, with `pctOfLongBook` reported next to the filing-total percentage.
 11. **Issues tamper-evident verdict badges** (`badge` / `check-badge`): a bundle carrying the verdict, a deterministic SVG badge, and a SHA-256 fingerprint over a canonical serialisation of the verdict (sorted keys, finite numbers only, `verifiedAt` excluded so honest re-runs match; the cited filing hash and method are inside it). Editing the computed %, swapping the SVG, or re-pointing the filing hash all fail `check-badge` (exit 2). Tamper-evidence, not a signature: it proves the bundle was not edited after fingerprinting, not who made it.
-12. **Stamps provenance**: SHA-256 of the source document, method, timestamp — so a verdict can be re-run and audited later.
+12. **Extracts claims from prose** (`extract`): deterministic parse of captions/articles into claim specs — percentage (exact, bound qualifiers like "nearly"/"over", ranges, fractions), named components, stated total, subject and period, every number carrying its character span in the source. Growth percentages and percentage points are rejected with reasons, multiple percentages in one sentence never get money assigned by guesswork, and a percentage with components but no stated total is *partial*, never verified against its own implied total (that check would be circular). Tolerance is derived from the printed rounding ("80.8%" and "$19.68 billion" each carry half-a-last-digit), so coarse captions get a wide tolerance and a warning instead of a false fail. `--verify` checks verifiable claims (bounds as bounds) and exits 2 on a fail.
+13. **Stamps provenance**: SHA-256 of the source document, method, timestamp — so a verdict can be re-run and audited later.
 
 Zero dependencies. Node ≥ 18.
 
@@ -35,10 +36,11 @@ VERBATIM13F_UA="Your Name you@example.com" node src/cli.mjs fetch 1067983 --as-o
 VERBATIM13F_UA="Your Name you@example.com" node src/cli.mjs fetch-accession 1067983 0001067983-22-000001
 node src/cli.mjs badge examples/apple-claim.json examples/sample-13f.xml > badge.json && node src/cli.mjs check-badge badge.json
 node src/cli.mjs badge examples/apple-claim.json examples/sample-13f.xml --format svg > badge.svg
+node src/cli.mjs extract examples/caption.txt --verify
 node src/cli.mjs crowd examples/manager-a.xml examples/manager-b.xml examples/manager-c.xml
 VERBATIM13F_UA="Your Name you@example.com" node src/cli.mjs fetch-diff 1067983            # latest two periods
 VERBATIM13F_UA="Your Name you@example.com" node src/cli.mjs fetch-diff 1067983 --from 2022-09-30 --to 2022-12-31
-npm run serve   # POST /verify, POST /verify-filing, POST /concentration, POST /diff, POST /crowd, GET /health
+npm run serve   # POST /verify, POST /verify-filing, POST /concentration, POST /diff, POST /crowd, POST /extract, GET /health
 ```
 
 Example verdict (real filing numbers, Q3 2026):
@@ -60,11 +62,10 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Core is pure functions (`src/c
 
 ## Limitations (honest)
 - 13F covers long US equity positions only; it excludes most private stakes, shorts, and non-US holdings. A verified claim is verified *against the filing*, not against economic reality.
-- Claim specs are authored, not extracted from prose yet.
+- Extraction is deterministic and conservative: unusual phrasings come back partial/rejected with the reason rather than guessed, and extracted components still need a filing check (`verify-filing`) before a verdict is publishable.
 - Example totals are as reported in the cited filings; re-verify against EDGAR before publishing.
 
 ## Roadmap
-- Claim extraction from captions/articles
 - Key-signed verdict badges (current badges are tamper-evident fingerprints, not signatures)
 
 Educational tooling, not financial advice. MIT licence.

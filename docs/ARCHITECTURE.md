@@ -11,7 +11,10 @@ claim.json / 13F XML
         ├─ aggregate()     CUSIP-level roll-up of split rows
         ├─ concentration() top-N, HHI, effective positions
         ├─ verifyClaim()   delta vs tolerance, provenance hash
-        └─ diff13F()       QoQ trading vs price decomposition
+        ├─ diff13F()       QoQ trading vs price decomposition
+ src/extract.mjs   prose → claim specs: share-context gating, growth/pp
+                   rejection, span provenance, rounding-derived tolerance,
+                   partial claims never verified against implied totals
  src/edgar.mjs  EDGAR retrieval (injected fetch): CIK → submissions →
                 as-of pinning + amendment supersession → index →
                 information table; unit keyed on filing date.

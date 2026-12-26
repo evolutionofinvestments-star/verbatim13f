@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { verifyClaim, verifyAgainstFiling, parse13F, aggregate, concentration, diff13F } from './core.mjs';
 import { crowd13F } from './crowd.mjs';
+import { extractClaims, verifyExtracted } from './extract.mjs';
 const port = Number(process.env.PORT || 8787);
 const host = process.env.HOST || '127.0.0.1'; // local by default; opt in to exposure
 const MAX_BODY = 5 * 1024 * 1024;
@@ -13,7 +14,7 @@ const server = createServer(async (req, res) => {
     const { pathname } = new URL(req.url, 'http://localhost');
     if (pathname === '/health' && (req.method === 'GET' || req.method === 'HEAD'))
       return send(res, 200, { ok: true, service: 'verbatim13f' });
-    if (req.method !== 'POST' || (pathname !== '/verify' && pathname !== '/verify-filing' && pathname !== '/concentration' && pathname !== '/diff' && pathname !== '/crowd'))
+    if (req.method !== 'POST' || (pathname !== '/verify' && pathname !== '/verify-filing' && pathname !== '/concentration' && pathname !== '/diff' && pathname !== '/crowd' && pathname !== '/extract'))
       return send(res, 404, { error: 'not found' });
     if (!/^application\/json\b/i.test(req.headers['content-type'] || ''))
       return send(res, 415, { error: 'content-type must be application/json' });
@@ -27,6 +28,12 @@ const server = createServer(async (req, res) => {
     let json;
     try { json = JSON.parse(body); } catch { return send(res, 400, { error: 'invalid JSON' }); }
     if (pathname === '/verify') return send(res, 200, verifyClaim(json, body));
+    if (pathname === '/extract') {
+      const { text, verify } = json ?? {};
+      const r = extractClaims(text);
+      if (verify) for (const c of r.claims) c.verdict = verifyExtracted(c);
+      return send(res, 200, r);
+    }
     if (pathname === '/verify-filing') {
       const { claim, xml, valueUnit } = json ?? {};
       return send(res, 200, verifyAgainstFiling(claim, parse13F(xml, { valueUnit }), typeof xml === 'string' ? xml : ''));
